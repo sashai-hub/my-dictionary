@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Словарь EN · DE</title>
+<meta name="claude:search" content="Английский и немецкий словарь с переводом на русский. Вводишь слово и получаешь значения, примеры, формы и род, можно послушать произношение. A dictionary for language learners.">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light;--bg:#f6f5f1;--card:#fff;--text:#1d232b;--muted:#66707c;--accent:#1f5fbf;--on:#fff;--line:#dcdad3}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#14171c;--card:#1e232a;--text:#eceef1;--muted:#9aa4b0;--accent:#7fb0ff;--on:#10141a;--line:#333a44}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#14171c;--card:#1e232a;--text:#eceef1;--muted:#9aa4b0;--accent:#7fb0ff;--on:#10141a;--line:#333a44}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.5 system-ui,sans-serif}
+main{max-width:40rem;margin:auto;padding:1rem}
+h1{font-size:1.4rem;margin:.2rem 0 1rem}
+form{display:flex;gap:.5rem;margin:.6rem 0}
+input{flex:1;min-width:0;font:inherit;padding:.7rem;border:1px solid var(--line);border-radius:.6rem;background:var(--card);color:var(--text)}
+button{font:inherit;padding:.55rem .8rem;border:1px solid var(--line);border-radius:.6rem;background:var(--card);color:var(--text)}
+button.on{background:var(--accent);border-color:var(--accent);color:var(--on)}
+.row{display:flex;gap:.5rem;flex-wrap:wrap}
+#out{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--card);border-radius:.8rem;padding:1rem;margin-top:.8rem}
+#out:empty{display:none}
+#head{display:flex;flex-wrap:wrap;gap:.3rem 1rem;align-items:baseline;margin-top:.8rem;overflow-wrap:anywhere}
+#head strong{font-size:1.5rem}
+.muted{color:var(--muted);font-size:.9rem}
+.item{background:var(--card);border-radius:.8rem;padding:.8rem;margin-top:.6rem;overflow-wrap:anywhere}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Словарь EN · DE</h1>
+<div class="row" style="margin-bottom:.8rem"><button id="t-s" class="on">Поиск</button><button id="t-h">История</button><button id="t-w">Мой словарь</button></div>
+<div class="muted" id="store"></div>
+<div id="folders" hidden><div class="row" id="fchips"></div><form id="nf"><input id="nfn" placeholder="Название новой папки" maxlength="40"><button>Создать</button></form><button id="fdel" hidden>Удалить эту папку (слова останутся)</button></div>
+<div id="list" hidden></div>
+<div id="pick" class="item" hidden><strong id="ptitle"></strong><div class="row" id="pchips" style="margin-top:.5rem"></div><form id="pf"><input id="pfn" placeholder="Новая папка" maxlength="40"><button class="on">Создать и положить</button></form><button id="pcancel">Отмена</button></div>
+<div id="search">
+<form id="kf" hidden><input id="key" type="password" placeholder="Ключ Gemini API" autocomplete="off"><button>Сохранить</button></form>
+<div class="row"><button id="en" class="on">Английский</button><button id="de">Немецкий</button></div>
+<form id="f"><input id="q" placeholder="Слово по-русски или на изучаемом языке" autocomplete="off" autocapitalize="off"><button type="button" id="clear" aria-label="Очистить">✕</button><button class="on">Найти</button></form>
+<div class="row" id="say"></div>
+<div class="muted" id="msg"></div>
+<div id="head"></div>
+<div id="out"></div>
+<div class="row" style="margin-top:.8rem"><button id="add" hidden>⭐ В мой словарь</button></div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let lang='en',folder=null,picking,ctl,cur,tab='s',col,items={};
+let apiKey='';try{apiKey=localStorage.getItem('gkey')||''}catch(e){}
+async function gemini(prompt,{signal,onText}){
+  if(!apiKey)throw{code:'no_key'};
+  const r=await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.7-flash:generateContent',{method:'POST',signal,headers:{'Content-Type':'application/json','x-goog-api-key':apiKey},body:JSON.stringify({contents:[{parts:[{text:prompt}]}]})});
+  if(!r.ok)throw{code:r.status===429?'rate_limited':'http',status:r.status};
+  const j=await r.json();
+  const text=(j.candidates?.[0]?.content?.parts||[]).map(p=>p.text||'').join('');
+  if(!text)throw{code:'empty'};
+  onText({text});
+}
+const ready=window.claude?window.claude.use('sample'):Promise.resolve(gemini);
+
+function speak(text,code){
+  if(!window.speechSynthesis){$('msg').textContent='Это устройство не поддерживает озвучку.';return}
+  speechSynthesis.cancel();
+  const u=new SpeechSynthesisUtterance(text);u.lang=code;u.rate=.85;
+  const v=speechSynthesis.getVoices().find(v=>v.lang.replace('_','-')===code);
+  if(v)u.voice=v;
+  speechSynthesis.speak(u);
+}
+function voiceButtons(word){
+  $('say').replaceChildren(...(lang==='en'?[['🔊 Американский','en-US'],['🔊 Британский','en-GB']]:[['🔊 Произношение','de-DE']]).map(([t,c])=>{
+    const b=document.createElement('button');b.textContent=t;b.onclick=()=>speak(word,c);return b}));
+}
+const el=(t,x,c)=>{const e=document.createElement(t);if(x)e.textContent=x;if(c)e.onclick=c;return e};
+const key=(k,l,w)=>k+l+'-'+Array.from(w.toLowerCase(),c=>c.codePointAt(0).toString(36)).join('.').slice(0,150);
+function keep(){try{localStorage.setItem('items',JSON.stringify(items))}catch(e){}}
+const failed=()=>{$('store').textContent='Не удалось сохранить изменение. Попробуйте ещё раз.'};
+function save(k,o){const id=key(k,o.lang,o.word),d={...o,k,time:Date.now()};items[id]=d;if(col)col.doc(id).set(d).catch(failed);else keep();draw()}
+function remove(id){delete items[id];if(col)col.doc(id).delete().catch(failed);else keep();draw()}
+function show(o){
+  $('head').replaceChildren(...o.p.map((x,i)=>el(i?'span':'strong',x)));
+  $('out').textContent=(o.tr?'Перевод: '+o.tr+'\n\n':'')+o.body;
+}
+function open_(o){setTab('s');setLang(o.lang);cur=o;$('q').value=o.word;voiceButtons(o.word);show(o);$('add').hidden=false}
+const names=()=>Object.values(items).filter(d=>d.k==='f').map(d=>d.word).sort((a,b)=>a.localeCompare(b,'ru'));
+const folderOf=d=>names().includes(d.f)?d.f:'';
+function addFolder(n){if(!items[key('f','',n)])save('f',{lang:'',word:n})}
+function closePick(){picking=null;$('pick').hidden=true}
+function put(f){const o=picking;closePick();if(o)save('w',{...o,f})}
+function pick(o){picking=o;$('pfn').value='';$('ptitle').textContent='В какую папку положить «'+o.word+'»?';$('pick').hidden=false;draw();$('pick').scrollIntoView({block:'nearest'})}
+function chip(t,on,click){const b=el('button',t,click);if(on)b.className='on';return b}
+function draw(){
+  $('pchips').replaceChildren(chip('Без папки',false,()=>put('')),...names().map(n=>chip('📁 '+n,false,()=>put(n))));
+  if(folder&&!names().includes(folder))folder=null;
+  $('folders').hidden=tab!=='w';$('fdel').hidden=!folder;
+  $('fchips').replaceChildren(...[[null,'Все'],['','Без папки'],...names().map(n=>[n,'📁 '+n])].map(([v,t])=>chip(t,folder===v,()=>{folder=v;draw()})));
+  $('add').textContent=cur&&items[key('w',cur.lang,cur.word)]?'✓ В моём словаре':'⭐ В мой словарь';
+  if(tab==='s')return;
+  const rows=Object.entries(items).filter(([,d])=>d.k===tab&&(tab!=='w'||folder===null||folderOf(d)===folder)).sort((a,b)=>b[1].time-a[1].time);
+  $('list').replaceChildren(...rows.map(([id,d])=>{
+    const box=el('div');box.className='item';
+    const row=el('div');row.className='row';
+    row.append(el('button','Открыть',()=>open_(d)),el('button','🔊',()=>speak(d.word,d.lang==='en'?'en-US':'de-DE')));
+    row.append(el('button',tab==='h'?'⭐':'📁 Переместить',()=>pick(d)));
+    row.append(el('button','Удалить',()=>remove(id)));
+    box.append(el('strong',d.word),el('div',tab==='w'&&folderOf(d)?'📁 '+d.f:''),el('div',d.p.slice(1).join(' · ')),el('div',d.tr),row);return box}));
+  if(!rows.length)$('list').append(el('p',tab==='h'?'История пока пустая.':'Здесь пока нет слов. Нажмите ⭐ после поиска или в истории.'));
+}
+function setTab(t){tab=t;closePick();for(const x of ['s','h','w'])$('t-'+x).className=x===t?'on':'';$('search').hidden=t!=='s';$('list').hidden=t==='s';draw()}
+async function init(){
+  try{
+    const db=window.claude&&await window.claude.use('db'),user=window.claude&&await window.claude.use('user');
+    if(db&&user){
+      col=db.collection('data/users/'+await user.id());
+      col.onSnapshot(q=>{items=Object.fromEntries(q.docs.map(d=>[d.id,d.data()]));draw()},()=>{$('store').textContent='Не удалось загрузить сохранённые слова.'});
+      return;
+    }
+  }catch(e){}
+  try{items=JSON.parse(localStorage.getItem('items'))||{}}catch(e){}
+  $('store').textContent='История и словарь сохраняются только в этом браузере.';draw();
+}
+function setLang(l){
+  lang=l;cur=null;$('add').hidden=true;$('en').className=l==='en'?'on':'';$('de').className=l==='de'?'on':'';
+  $('say').replaceChildren();$('head').replaceChildren();$('out').textContent='';$('msg').textContent='';
+  if(ctl){ctl.abort();ctl=null}
+}
+async function find(){
+  const word=$('q').value.trim();if(!word)return;
+  if(ctl)ctl.abort();const my=ctl=new AbortController();my.lang=lang;cur=null;$('add').hidden=true;let got;
+  const ru=/[а-яё]/i.test(word);if(ru)$('say').replaceChildren();else voiceButtons(word);$('head').replaceChildren();$('out').textContent='';$('msg').textContent='Ищу…';
+  const sample=await ready;
+  if(my!==ctl)return;
+  if(!sample){$('msg').textContent='Поиск слов здесь недоступен. Откройте страницу в Claude и войдите в аккаунт.';return}
+  const spec=lang==='en'
+    ?'Английское слово. Дай: транскрипцию US и UK; часть речи; все основные значения с переводом; к каждому значению пример с переводом; формы (для глагола: правильный или неправильный, 3 формы, -ing, -s, примеры прошедшего и будущего; для существительного: множественное число); частые выражения.'
+    :'Немецкое слово. Дай: транскрипцию; часть речи; для существительного артикль der/die/das, род, множественное число, Genitiv; все основные значения с переводом и примерами с переводом; для глагола: слабый или сильный, Präsens, Präteritum, Perfekt с haben/sein, Futur, отделяемая приставка, управление; частые выражения.';
+  try{
+    const task=ru?`Дано русское слово. Переведи на ${lang==='en'?'английский':'немецкий'} язык. Перечисли все варианты перевода для разных значений, с различиями между ними и примерами. После этого разбери основной перевод так: ${spec}`:spec;
+    await sample(`Ты словарь для русскоязычного ученика. ${task} Самой первой строкой обязательно напиши в таком формате: ${lang==='en'?'= слово | US [IPA] русскими буквами | UK [IPA] русскими буквами':'= слово с артиклем, если это существительное | [IPA] русскими буквами'}. Здесь слово — это изучаемое слово (если дано русское, то основной перевод). IPA со знаком ударения ˈ, а в записи русскими буквами ударная гласная ЗАГЛАВНАЯ. В остальном тексте эту строку не повторяй. Обе транскрипции дай также для основных форм слова. Второй строкой напиши: ~ и краткий перевод этого слова на русский (до 6 слов). Отвечай по-русски, простым текстом без Markdown (без ** и #), с короткими заголовками. Если в слове опечатка, скажи и предложи верное. Слово: ${JSON.stringify(word)}`,
+      {signal:my.signal,onText:({text})=>{if(my!==ctl)return;const t=text.trimStart();let body=t;if(t.startsWith('=')){const n=t.indexOf('\n');if(n<0)return;const p=t.slice(1,n).split('|').map(s=>s.trim());if(ru&&!$('say').children.length)voiceButtons(p[0]);body=t.slice(n+1).trim();let tr='';if(body.startsWith('~')){const m=body.indexOf('\n');if(m<0)return;tr=body.slice(1,m).trim();body=body.slice(m+1).trim()}got={lang:my.lang,word:p[0],p,tr,body};show(got)}else $('out').textContent=body;$('msg').textContent=''}});
+    if(my!==ctl)return;
+    if(got){cur=got;$('add').hidden=false;save('h',got)}
+  }catch(e){
+    if(my!==ctl)return;
+    $('msg').textContent=e.code==='no_key'?'Вставьте ключ Gemini и нажмите «Сохранить».':e.status&&e.status!==429&&!window.claude?'Ошибка Gemini '+e.status+'. Проверьте ключ и попробуйте ещё раз.':e.code==='rate_limited'?'Слишком много запросов или достигнут лимит. Попробуйте позже.':'Не получилось найти слово. Нажмите «Найти» ещё раз.';
+  }
+}
+$('en').onclick=()=>setLang('en');
+$('de').onclick=()=>setLang('de');
+$('f').onsubmit=e=>{e.preventDefault();find()};
+$('t-s').onclick=()=>setTab('s');$('t-h').onclick=()=>setTab('h');$('t-w').onclick=()=>setTab('w');
+$('add').onclick=()=>{if(cur)pick(cur)};
+$('pcancel').onclick=closePick;
+$('pf').onsubmit=e=>{e.preventDefault();const n=$('pfn').value.trim();if(n){addFolder(n);put(n)}};
+$('nf').onsubmit=e=>{e.preventDefault();const n=$('nfn').value.trim();if(n){addFolder(n);folder=n;$('nfn').value='';draw()}};
+$('fdel').onclick=()=>{const n=folder;folder=null;remove(key('f','',n))};
+$('clear').onclick=()=>{setLang(lang);$('q').value='';closePick();$('q').focus()};
+if(!window.claude){$('kf').hidden=false;$('key').value=apiKey}
+$('kf').onsubmit=e=>{e.preventDefault();apiKey=$('key').value.trim();try{localStorage.setItem('gkey',apiKey)}catch(x){}$('msg').textContent='Ключ сохранён.'};
+init();
+</script>
+</body>
+</html>
